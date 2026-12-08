@@ -1,0 +1,14 @@
+# Secrets and local state
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.pem
+*.p12
+.DS_Store
+.idea/
+.gradle/
+**/build/
+**/.gradle/
+target/
