@@ -305,13 +305,13 @@ async fn room_socket(
 async fn handle_room_socket(mut socket: WebSocket, room_id: Uuid, state: AppState) {
     let mut receiver = {
         let mut rooms = state.rooms.write().await;
-        if !rooms.contains_key(&room_id) {
+        if let std::collections::hash_map::Entry::Vacant(entry) = rooms.entry(room_id) {
             let row = sqlx::query_as::<_, (String,i64,f32,i64,DateTime<Utc>)>(
                 "SELECT playback_state,position_ms,playback_rate,revision,updated_at FROM rooms WHERE id=$1"
             ).bind(room_id).fetch_optional(&state.db).await.ok().flatten();
             let Some(row) = row else { return; };
             let (events, _) = broadcast::channel(128);
-            rooms.insert(room_id, RoomRuntime { state: PlaybackSnapshot {
+            entry.insert(RoomRuntime { state: PlaybackSnapshot {
                 room_id, playback_state:row.0, position_ms:row.1.max(0) as u64,
                 playback_rate:row.2 as f64, revision:row.3.max(0) as u64, updated_at:row.4,
             }, events });
@@ -361,31 +361,42 @@ async fn handle_room_socket(mut socket: WebSocket, room_id: Uuid, state: AppStat
 }
 async fn apply_command(room_id: Uuid, command: ClientCommand, state: &AppState) {
     let mut rooms = state.rooms.write().await;
-    let Some(runtime) = rooms.get_mut(&room_id) else { return; };
-    let command_id;
-    match command {
-        ClientCommand::Play { position_ms, command_id: id } => {
-            if let Some(position)=position_ms { runtime.state.position_ms=position; }
-            runtime.state.playback_state="playing".into(); command_id=id;
+    let Some(runtime) = rooms.get(&room_id) else { return; };
+    let mut next = runtime.state.clone();
+    let sender = runtime.events.clone();
+    let command_id = match command {
+        ClientCommand::Play { position_ms, command_id } => {
+            if let Some(position) = position_ms { next.position_ms = position; }
+            next.playback_state = "playing".into();
+            command_id
         }
-        ClientCommand::Pause { position_ms, command_id: id } => {
-            if let Some(position)=position_ms { runtime.state.position_ms=position; }
-            runtime.state.playback_state="paused".into(); command_id=id;
+        ClientCommand::Pause { position_ms, command_id } => {
+            if let Some(position) = position_ms { next.position_ms = position; }
+            next.playback_state = "paused".into();
+            command_id
         }
-        ClientCommand::Seek { position_ms, command_id: id } => {
-            runtime.state.position_ms=position_ms; command_id=id;
+        ClientCommand::Seek { position_ms, command_id } => {
+            next.position_ms = position_ms;
+            command_id
         }
-    }
-    let position=runtime.state.position_ms.min(i64::MAX as u64) as i64;
-    let playback_state=runtime.state.playback_state.clone();
-    let persisted=sqlx::query_as::<_,(i64,DateTime<Utc>)>(
+    };
+    let position = next.position_ms.min(i64::MAX as u64) as i64;
+    let persisted = sqlx::query_as::<_, (i64, DateTime<Utc>)>(
         "UPDATE rooms SET playback_state=$2,position_ms=$3,revision=revision+1,updated_at=now() WHERE id=$1 RETURNING revision,updated_at"
-    ).bind(room_id).bind(&playback_state).bind(position).fetch_optional(&state.db).await.ok().flatten();
-    let Some((revision,updated_at))=persisted else { return; };
-    runtime.state.revision=revision.max(0) as u64;
-    runtime.state.updated_at=updated_at;
-    let snapshot=runtime.state.clone();
-    let sender=runtime.events.clone();
+    )
+    .bind(room_id)
+    .bind(&next.playback_state)
+    .bind(position)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let Some((revision, updated_at)) = persisted else { return; };
+    next.revision = revision.max(0) as u64;
+    next.updated_at = updated_at;
+    if let Some(runtime) = rooms.get_mut(&room_id) {
+        runtime.state = next.clone();
+    }
     drop(rooms);
-    let _=sender.send(RoomEvent::PlaybackChanged{snapshot,command_id});
+    let _ = sender.send(RoomEvent::PlaybackChanged { snapshot: next, command_id });
 }
