@@ -1,7 +1,8 @@
 [package]
 name = "roomly"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
+
 [dependencies]
 axum = { version = "0.7", features = ["ws", "macros"] }
 tokio = { version = "1", features = ["full"] }
@@ -16,3 +17,5 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dotenvy = "0.15"
 thiserror = "1"
+argon2 = "0.5"
+jsonwebtoken = "9"
