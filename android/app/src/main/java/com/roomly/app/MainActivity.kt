@@ -14,6 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,10 +41,10 @@ class MainActivity : ComponentActivity() {
 }
 private data class Session(val token:String, val username:String)
 private data class Room(val id:String,val name:String,val provider:String,val videoId:String,
-    val visibility:String,val playback:String,val position:Long) {
+    val visibility:String,val playback:String,val position:Long,val revision:Long) {
     companion object {
         fun from(j:JSONObject)=Room(j.getString("id"),j.getString("name"),j.getString("provider"),
-            j.getString("video_id"),j.getString("visibility"),j.optString("playback_state","paused"),j.optLong("position_ms"))
+            j.getString("video_id"),j.getString("visibility"),j.optString("playback_state","paused"),j.optLong("position_ms"),j.optLong("revision"))
     }
 }
 private class RoomlyApi(base:String) {
@@ -93,7 +96,7 @@ private fun RoomlyApp() {
     var rooms by remember{mutableStateOf(emptyList<Room>())}; var selected by remember{mutableStateOf<Room?>(null)}
     var roomName by remember{mutableStateOf("")}; var provider by remember{mutableStateOf("youtube")}
     var video by remember{mutableStateOf("")}; var joinId by remember{mutableStateOf("")}
-    var playback by remember{mutableStateOf("paused")}; var position by remember{mutableLongStateOf(0L)}
+    var playback by remember{mutableStateOf("paused")}; var position by remember{mutableLongStateOf(0L)}; var playbackRevision by remember{mutableLongStateOf(0L)}
     var socket by remember{mutableStateOf<WebSocket?>(null)}
     var busy by remember{mutableStateOf(false)}; var error by remember{mutableStateOf("")}
     MaterialTheme(colorScheme=darkColorScheme(primary=Color.White,background=Graphite,surface=Panel,onSurface=Color.White)) {
@@ -123,7 +126,7 @@ private fun RoomlyApp() {
                     }){Text("Обновить")}}
                     if(error.isNotBlank())Text(error,color=Color(0xFFFF8A80))
                     LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                        items(rooms,key={it.id}){room->Surface(color=Panel,shape=RoundedCornerShape(20.dp),onClick={selected=room;playback=room.playback;position=room.position}){
+                        items(rooms,key={it.id}){room->Surface(color=Panel,shape=RoundedCornerShape(20.dp),onClick={selected=room;playback=room.playback;position=room.position;playbackRevision=room.revision}){
                             Column(Modifier.fillMaxWidth().padding(16.dp)){Text(room.name,fontSize=18.sp);Text(room.provider+" · "+room.playback+" · "+room.id,fontSize=11.sp,color=Muted)}
                         }}
                         item {
@@ -152,7 +155,7 @@ private fun RoomlyApp() {
                     socket?.close(1000,"switch room")
                     socket=currentApi.socket(currentSession.token,room.id){event->
                         val snap=event.optJSONObject("snapshot")
-                        if(snap!=null){playback=snap.optString("playback_state","paused");position=snap.optLong("position_ms")}
+                        if(snap!=null){playback=snap.optString("playback_state","paused");position=snap.optLong("position_ms");playbackRevision=snap.optLong("revision")}
                         if(event.optString("type")=="error")error=event.optString("message")
                     }
                 }
@@ -185,4 +188,50 @@ private fun Field(label:String,value:String,secret:Boolean=false,onValue:(String
     OutlinedTextField(value=value,onValueChange=onValue,label={Text(label)},singleLine=true,
         modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),
         visualTransformation=if(secret)androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)
+}
+
+
+private fun youtubeVideoId(input:String):String? {
+    val value=input.trim()
+    if(value.matches(Regex("[A-Za-z0-9_-]{11}"))) return value
+    return Regex("(?:youtu\\\\.be/|youtube\\\\.com/(?:watch\\\\?v=|embed/|shorts/))([A-Za-z0-9_-]{11})")
+        .find(value)?.groupValues?.getOrNull(1)
+}
+@Composable
+private fun YouTubePlayer(video:String,playback:String,position:Long,revision:Long) {
+    val id=youtubeVideoId(video)
+    if(id==null) {
+        Text("Укажите YouTube video ID или ссылку на видео.",color=Muted)
+        return
+    }
+    var appliedRevision by remember(id){mutableLongStateOf(-1L)}
+    AndroidView(
+        modifier=Modifier.fillMaxWidth().height(220.dp),
+        factory={context->
+            WebView(context).apply {
+                settings.javaScriptEnabled=true
+                settings.domStorageEnabled=true
+                settings.mediaPlaybackRequiresUserGesture=false
+                webViewClient=WebViewClient()
+                val html="""
+                    <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+                    <style>html,body{margin:0;padding:0;background:#000;width:100%;height:100%;overflow:hidden}
+                    iframe{width:100%;height:100%;border:0}</style></head><body>
+                    <iframe id="roomly-player" src="https://www.youtube.com/embed/$id?enablejsapi=1&playsinline=1&controls=0&rel=0&origin=https://roomly.app"
+                    allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+                    </body></html>
+                """.trimIndent()
+                loadDataWithBaseURL("https://roomly.app/",html,"text/html","UTF-8",null)
+            }
+        },
+        update={webView->
+            if(revision!=appliedRevision) {
+                appliedRevision=revision
+                val command=if(playback=="playing")"playVideo" else "pauseVideo"
+                val seconds=position.toDouble()/1000.0
+                val js="""(function(){var f=document.getElementById('roomly-player');if(!f)return;var w=f.contentWindow;w.postMessage(JSON.stringify({event:'command',func:'$command',args:[]}),'*');w.postMessage(JSON.stringify({event:'command',func:'seekTo',args:[$seconds,true]}),'*');})();"""
+                webView.evaluateJavascript(js,null)
+            }
+        }
+    )
 }
