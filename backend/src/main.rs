@@ -61,6 +61,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let redis_url = env::var("REDIS_URL")?;
     let db = PgPoolOptions::new().max_connections(20).connect_lazy(&database_url)?;
     let redis = redis::Client::open(redis_url)?;
+    sqlx::migrate::Migrator::new(std::path::Path::new("./migrations")).await?.run(&db).await?;
     let state = AppState { db, redis, rooms: Arc::new(RwLock::new(HashMap::new())) };
     let app = Router::new()
         .route("/api/v1/health", get(health))
