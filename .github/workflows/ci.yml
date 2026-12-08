@@ -24,6 +24,8 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo check --all-targets
       - run: cargo clippy --all-targets -- -D warnings
+      - name: Build backend container
+        run: docker build -t roomly-api:ci ./backend
   android:
     name: Android debug APK
     runs-on: ubuntu-latest
