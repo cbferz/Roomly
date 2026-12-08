@@ -200,7 +200,7 @@ async fn register(State(state): State<AppState>, Json(body): Json<RegisterReques
     if !valid_identity(&email, &username, &body.password) { return Err(StatusCode::BAD_REQUEST); }
     let display_name = body.display_name.unwrap_or_else(|| username.clone()).trim().to_string();
     if display_name.is_empty() || display_name.len() > 64 { return Err(StatusCode::BAD_REQUEST); }
-    let salt = SaltString::generate(&mut password_hash::rand_core::OsRng);
+    let salt = SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
     let password_hash = Argon2::default().hash_password(body.password.as_bytes(), &salt)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.to_string();
     let row = sqlx::query_as::<_, (Uuid, String, String, String)>(
