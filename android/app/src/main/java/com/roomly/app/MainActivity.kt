@@ -71,7 +71,7 @@ private class RoomlyApi(base:String) {
         return (0 until a.length()).map { Room.from(a.getJSONObject(it)) }
     }
     fun create(token:String,name:String,provider:String,video:String)=Room.from(JSONObject(request("/api/v1/rooms",token,
-        JSONObject().put("name",name).put("provider",provider).put("video_id",video).put("visibility","private"))))
+        JSONObject().put("name",name).put("provider",provider).put("video_id",video).put("visibility","public"))))
     fun join(token:String,id:String){request("/api/v1/rooms/"+id+"/join",token,JSONObject())}
     fun socket(token:String,id:String,onEvent:(JSONObject)->Unit):WebSocket {
         val ws=root.replaceFirst("https://","wss://").replaceFirst("http://","ws://")
@@ -132,7 +132,7 @@ private fun RoomlyApp() {
                             Button(enabled=!busy&&roomName.isNotBlank()&&video.isNotBlank(),onClick={
                                 scope.launch{busy=true;error="";runCatching{withContext(Dispatchers.IO){api.create(session!!.token,roomName,provider,video)}}
                                     .onSuccess{rooms=rooms+it;selected=it}.onFailure{error=it.message?:"Ошибка"};busy=false}
-                            },modifier=Modifier.fillMaxWidth()){Text("Создать приватную комнату")}
+                            },modifier=Modifier.fillMaxWidth()){Text("Создать публичную комнату")}
                             Spacer(Modifier.height(12.dp));Text("Вступить в публичную комнату",fontSize=18.sp)
                             Field("UUID комнаты",joinId){joinId=it}
                             OutlinedButton(enabled=!busy&&joinId.isNotBlank(),onClick={
