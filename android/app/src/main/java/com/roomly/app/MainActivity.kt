@@ -163,7 +163,10 @@ private fun RoomlyApp() {
                     TextButton(onClick={socket?.close(1000,"back");socket=null;selected=null}){Text("← Все комнаты",color=Muted)}
                     Spacer(Modifier.height(20.dp));Text("ROOM",color=Muted,letterSpacing=4.sp)
                     Text(room.name,fontSize=28.sp);Text(room.provider+" · "+room.videoId,color=Muted)
-                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(18.dp))
+                    if(room.provider=="youtube") YouTubePlayer(room.videoId,playback,position,playbackRevision)
+                    else Text("Для этого источника пока нет встроенного плеера.",color=Muted)
+                    Spacer(Modifier.height(18.dp))
                     Surface(color=Panel,shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth()){
                         Column(Modifier.padding(20.dp)){
                             Text(if(playback=="playing")"Воспроизведение" else "На паузе",fontSize=20.sp)
@@ -177,7 +180,7 @@ private fun RoomlyApp() {
                         }
                     }
                     if(error.isNotBlank())Text(error,color=Color(0xFFFF8A80))
-                    Spacer(Modifier.height(16.dp));Text("Синхронизация работает через сервер. Встроенные плееры YouTube/VK будут подключены отдельными адаптерами.",color=Muted)
+                    Spacer(Modifier.height(16.dp));Text("Синхронизация работает через сервер. Откройте комнату на втором устройстве и используйте общие кнопки управления.",color=Muted)
                 }
             }
         }
@@ -194,7 +197,7 @@ private fun Field(label:String,value:String,secret:Boolean=false,onValue:(String
 private fun youtubeVideoId(input:String):String? {
     val value=input.trim()
     if(value.matches(Regex("[A-Za-z0-9_-]{11}"))) return value
-    return Regex("(?:youtu\\\\.be/|youtube\\\\.com/(?:watch\\\\?v=|embed/|shorts/))([A-Za-z0-9_-]{11})")
+    return Regex("(?:youtu\\.be/|youtube\\.com/(?:watch\\?v=|embed/|shorts/))([A-Za-z0-9_-]{11})")
         .find(value)?.groupValues?.getOrNull(1)
 }
 @Composable
