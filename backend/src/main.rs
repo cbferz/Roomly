@@ -3,7 +3,7 @@ use argon2::{
     Argon2,
 };
 use axum::{
-    extract::{ws::{Message, WebSocket, WebSocketUpgrade}, Path, Query, State},
+    extract::{ws::{Message, WebSocket, WebSocketUpgrade}, Path, State},
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
@@ -12,7 +12,7 @@ use axum::{
 use chrono::{DateTime, Duration, Utc};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::{collections::HashMap, env, net::SocketAddr, sync::Arc};
 use tokio::sync::{broadcast, RwLock};
@@ -108,11 +108,6 @@ struct RoomDto {
     revision: i64,
     max_participants: i32,
     owner_id: Uuid,
-}
-#[derive(Deserialize)]
-struct WsQuery {
-    #[allow(dead_code)]
-    unused: Option<String>,
 }
 
 #[tokio::main]
