@@ -52,3 +52,67 @@ jobs:
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+
+  backend-integration:
+    name: Backend API integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: roomly
+          POSTGRES_USER: roomly
+          POSTGRES_PASSWORD: roomly_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U roomly -d roomly"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://roomly:roomly_test_password@localhost:5432/roomly
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: roomly-ci-secret-with-more-than-thirty-two-bytes
+      ROOMLY_HOST: 127.0.0.1
+      ROOMLY_PORT: 8080
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build API
+        run: cargo build --bin roomly
+      - name: Exercise registration, login, room creation and joining
+        run: |
+          ./target/debug/roomly > /tmp/roomly-api.log 2>&1 &
+          API_PID=$!
+          trap 'kill "$API_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/v1/health >/tmp/health.json; then break; fi
+            sleep 2
+          done
+          jq -e '.ok == true' /tmp/health.json
+          FIRST=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/register             -H 'content-type: application/json'             -d '{"email":"one@example.test","username":"roomly_one","password":"RoomlyTestPass123!"}')
+          TOKEN_ONE=$(echo "$FIRST" | jq -r '.access_token')
+          test -n "$TOKEN_ONE"
+          curl -fsS http://127.0.0.1:8080/api/v1/auth/me             -H "Authorization: Bearer $TOKEN_ONE" | jq -e '.username == "roomly_one"'
+          ROOM=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/rooms             -H "Authorization: Bearer $TOKEN_ONE" -H 'content-type: application/json'             -d '{"name":"CI watch room","visibility":"public","provider":"youtube","video_id":"dQw4w9WgXcQ"}')
+          ROOM_ID=$(echo "$ROOM" | jq -r '.id')
+          test -n "$ROOM_ID"
+          SECOND=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/register             -H 'content-type: application/json'             -d '{"email":"two@example.test","username":"roomly_two","password":"RoomlyTestPass123!"}')
+          TOKEN_TWO=$(echo "$SECOND" | jq -r '.access_token')
+          curl -fsS -X POST "http://127.0.0.1:8080/api/v1/rooms/$ROOM_ID/join"             -H "Authorization: Bearer $TOKEN_TWO" -o /dev/null
+          curl -fsS http://127.0.0.1:8080/api/v1/rooms             -H "Authorization: Bearer $TOKEN_TWO" | jq -e 'length == 1'
+          curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/login             -H 'content-type: application/json'             -d '{"login":"roomly_one","password":"RoomlyTestPass123!"}' | jq -e '.access_token != null'
