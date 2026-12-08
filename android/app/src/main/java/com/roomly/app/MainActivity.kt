@@ -88,7 +88,7 @@ private class RoomlyApi(base:String) {
 @Composable
 private fun RoomlyApp() {
     val scope=rememberCoroutineScope()
-    var apiUrl by remember { mutableStateOf("http://10.0.2.2:8080") }
+    var apiUrl by remember { mutableStateOf(BuildConfig.API_BASE_URL) }
     val api=remember(apiUrl){RoomlyApi(apiUrl)}
     var login by remember{mutableStateOf("")}; var username by remember{mutableStateOf("")}
     var display by remember{mutableStateOf("")}; var password by remember{mutableStateOf("")}
