@@ -3,47 +3,32 @@ package com.roomly.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.UUID
 
 private val Graphite = Color(0xFF101112)
 private val Panel = Color(0xFF1A1C1F)
 private val Muted = Color(0xFF92969D)
+private val http = OkHttpClient()
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,64 +36,153 @@ class MainActivity : ComponentActivity() {
         setContent { RoomlyApp() }
     }
 }
-
-@Composable
-private fun RoomlyApp() {
-    MaterialTheme(colorScheme = darkColorScheme(
-        primary = Color.White, background = Graphite, surface = Panel,
-        onBackground = Color.White, onSurface = Color.White
-    )) {
-        Surface(modifier = Modifier.fillMaxSize(), color = Graphite) { DiscoverScreen() }
+private data class Session(val token:String, val username:String)
+private data class Room(val id:String,val name:String,val provider:String,val videoId:String,
+    val visibility:String,val playback:String,val position:Long) {
+    companion object {
+        fun from(j:JSONObject)=Room(j.getString("id"),j.getString("name"),j.getString("provider"),
+            j.getString("video_id"),j.getString("visibility"),j.optString("playback_state","paused"),j.optLong("position_ms"))
     }
 }
-
-@Composable
-private fun DiscoverScreen() {
-    var compact by remember { mutableStateOf(false) }
-    val navWidth by animateDpAsState(if (compact) 184.dp else 320.dp, label = "navWidth")
-    val scrollConnection = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                if (available.y < -8f) compact = true
-                if (available.y > 8f) compact = false
-                return androidx.compose.ui.geometry.Offset.Zero
-            }
+private class RoomlyApi(base:String) {
+    private val root=base.trim().trimEnd('/')
+    private fun request(path:String,token:String?=null,body:JSONObject?=null):String {
+        val b=Request.Builder().url(root+path)
+        if(token!=null)b.header("Authorization","Bearer "+token)
+        if(body!=null)b.post(body.toString().toRequestBody("application/json".toMediaType())) else b.get()
+        http.newCall(b.build()).execute().use { r ->
+            val text=r.body?.string().orEmpty()
+            if(!r.isSuccessful) throw IOException(when(r.code){
+                400->"Проверьте данные";401->"Неверный логин или пароль";403->"Нет доступа"
+                404->"Комната не найдена";409->"Аккаунт уже существует или комната заполнена"
+                else->"Ошибка сервера: "+r.code
+            })
+            return text
         }
     }
-    val rooms = listOf("Tonight's cinema", "Weekend watch party", "Anime lounge")
-    Box(Modifier.fillMaxSize().nestedScroll(scrollConnection)) {
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            item {
-                Spacer(Modifier.height(42.dp))
-                Text("ROOMLY", color = Muted, fontSize = 12.sp, letterSpacing = 4.sp)
-                Spacer(Modifier.height(12.dp))
-                Text("Watch together.", color = Color.White, fontSize = 32.sp)
-                Spacer(Modifier.height(8.dp))
-                Text("Your people. Your screen. One moment.", color = Muted)
-                Spacer(Modifier.height(28.dp))
-                Text("Discover rooms", color = Color.White, fontSize = 20.sp)
-            }
-            items(rooms) { room ->
-                Surface(color = Panel, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp)) {
-                        Text(room, color = Color.White, fontSize = 18.sp)
-                        Spacer(Modifier.height(8.dp))
-                        Text("A shared room is waiting for you", color = Muted, fontSize = 13.sp)
+    fun auth(register:Boolean,login:String,username:String,password:String,display:String):Session {
+        val data=if(register) JSONObject().put("email",login).put("username",username).put("password",password).put("display_name",display)
+            else JSONObject().put("login",login).put("password",password)
+        val j=JSONObject(request(if(register)"/api/v1/auth/register" else "/api/v1/auth/login",body=data))
+        return Session(j.getString("access_token"),j.getJSONObject("user").getString("username"))
+    }
+    fun rooms(token:String):List<Room> {
+        val a=JSONArray(request("/api/v1/rooms",token))
+        return (0 until a.length()).map { Room.from(a.getJSONObject(it)) }
+    }
+    fun create(token:String,name:String,provider:String,video:String)=Room.from(JSONObject(request("/api/v1/rooms",token,
+        JSONObject().put("name",name).put("provider",provider).put("video_id",video).put("visibility","private"))))
+    fun join(token:String,id:String){request("/api/v1/rooms/"+id+"/join",token,JSONObject())}
+    fun socket(token:String,id:String,onEvent:(JSONObject)->Unit):WebSocket {
+        val ws=root.replaceFirst("https://","wss://").replaceFirst("http://","ws://")
+        val req=Request.Builder().url(ws+"/ws/rooms/"+id).header("Authorization","Bearer "+token).build()
+        return http.newWebSocket(req,object:WebSocketListener(){
+            override fun onMessage(webSocket:WebSocket,text:String){runCatching{JSONObject(text)}.getOrNull()?.let(onEvent)}
+            override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?){onEvent(JSONObject().put("type","error").put("message",t.message?:"WebSocket error"))}
+        })
+    }
+}
+@Composable
+private fun RoomlyApp() {
+    val scope=rememberCoroutineScope()
+    var apiUrl by remember { mutableStateOf("http://10.0.2.2:8080") }
+    val api=remember(apiUrl){RoomlyApi(apiUrl)}
+    var login by remember{mutableStateOf("")}; var username by remember{mutableStateOf("")}
+    var display by remember{mutableStateOf("")}; var password by remember{mutableStateOf("")}
+    var registering by remember{mutableStateOf(false)}; var session by remember{mutableStateOf<Session?>(null)}
+    var rooms by remember{mutableStateOf(emptyList<Room>())}; var selected by remember{mutableStateOf<Room?>(null)}
+    var roomName by remember{mutableStateOf("")}; var provider by remember{mutableStateOf("youtube")}
+    var video by remember{mutableStateOf("")}; var joinId by remember{mutableStateOf("")}
+    var playback by remember{mutableStateOf("paused")}; var position by remember{mutableLongStateOf(0L)}
+    var socket by remember{mutableStateOf<WebSocket?>(null)}
+    var busy by remember{mutableStateOf(false)}; var error by remember{mutableStateOf("")}
+    MaterialTheme(colorScheme=darkColorScheme(primary=Color.White,background=Graphite,surface=Panel,onSurface=Color.White)) {
+        Surface(Modifier.fillMaxSize(),color=Graphite) {
+            if(session==null) {
+                Column(Modifier.fillMaxSize().padding(24.dp),verticalArrangement=Arrangement.Center) {
+                    Text("ROOMLY",color=Muted,letterSpacing=5.sp); Text("Watch together.",fontSize=32.sp,color=Color.White)
+                    Text("Войдите, чтобы создавать комнаты и смотреть вместе.",color=Muted)
+                    Spacer(Modifier.height(20.dp)); Field("Адрес API",apiUrl){apiUrl=it}
+                    Field("Email или username",login){login=it}
+                    if(registering){Field("Username",username){username=it};Field("Имя",display){display=it}}
+                    Field("Пароль (минимум 10 символов)",password,true){password=it}
+                    if(error.isNotBlank())Text(error,color=Color(0xFFFF8A80))
+                    Button(enabled=!busy&&login.isNotBlank()&&password.isNotBlank(),onClick={
+                        busy=true;error=""
+                        scope.launch { runCatching { withContext(Dispatchers.IO){api.auth(registering,login,username,password,display)} }
+                            .onSuccess{session=it}.onFailure{error=it.message?:"Ошибка"};busy=false }
+                    },modifier=Modifier.fillMaxWidth()){Text(if(busy)"Подождите…" else if(registering)"Создать аккаунт" else "Войти")}
+                    TextButton(onClick={registering=!registering}){Text(if(registering)"Уже есть аккаунт? Войти" else "Регистрация")}
+                }
+            } else if(selected==null) {
+                Column(Modifier.fillMaxSize().padding(horizontal=20.dp)) {
+                    Spacer(Modifier.height(32.dp));Text("ROOMLY",color=Muted,letterSpacing=5.sp)
+                    Text("Привет, "+session!!.username,fontSize=28.sp,color=Color.White)
+                    Row(verticalAlignment=Alignment.CenterVertically){Text("Ваши комнаты",fontSize=20.sp,modifier=Modifier.weight(1f));TextButton(onClick={
+                        scope.launch{busy=true;runCatching{withContext(Dispatchers.IO){api.rooms(session!!.token)}}.onSuccess{rooms=it}.onFailure{error=it.message?:"Ошибка"};busy=false}
+                    }){Text("Обновить")}}
+                    if(error.isNotBlank())Text(error,color=Color(0xFFFF8A80))
+                    LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                        items(rooms,key={it.id}){room->Surface(color=Panel,shape=RoundedCornerShape(20.dp),onClick={selected=room;playback=room.playback;position=room.position}){
+                            Column(Modifier.fillMaxWidth().padding(16.dp)){Text(room.name,fontSize=18.sp);Text(room.provider+" · "+room.playback+" · "+room.id,fontSize=11.sp,color=Muted)}
+                        }}
+                        item {
+                            Spacer(Modifier.height(12.dp));Text("Создать комнату",fontSize=20.sp)
+                            Field("Название",roomName){roomName=it};Field("Источник: youtube / vk",provider){provider=it};Field("ID видео или ссылка",video){video=it}
+                            Button(enabled=!busy&&roomName.isNotBlank()&&video.isNotBlank(),onClick={
+                                scope.launch{busy=true;error="";runCatching{withContext(Dispatchers.IO){api.create(session!!.token,roomName,provider,video)}}
+                                    .onSuccess{rooms=rooms+it;selected=it}.onFailure{error=it.message?:"Ошибка"};busy=false}
+                            },modifier=Modifier.fillMaxWidth()){Text("Создать приватную комнату")}
+                            Spacer(Modifier.height(12.dp));Text("Вступить в публичную комнату",fontSize=18.sp)
+                            Field("UUID комнаты",joinId){joinId=it}
+                            OutlinedButton(enabled=!busy&&joinId.isNotBlank(),onClick={
+                                scope.launch{busy=true;error="";runCatching{withContext(Dispatchers.IO){api.join(session!!.token,joinId.trim());api.rooms(session!!.token)}}
+                                    .onSuccess{list->rooms=list;selected=list.find{it.id==joinId.trim()};if(selected==null)error="Комната не найдена в списке"}
+                                    .onFailure{error=it.message?:"Ошибка"};busy=false}
+                            },modifier=Modifier.fillMaxWidth()){Text("Присоединиться")}
+                            Spacer(Modifier.height(24.dp))
+                        }
                     }
                 }
-            }
-            item { Spacer(Modifier.height(112.dp)) }
-        }
-        Surface(
-            color = Color(0xE6222427), shape = RoundedCornerShape(32.dp),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp).size(width = navWidth, height = 64.dp)
-        ) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Explore, contentDescription = "Discover", tint = Color.White)
-                Icon(Icons.Rounded.Groups, contentDescription = "Friends", tint = Muted)
-                Icon(Icons.Rounded.Add, contentDescription = "Create room", tint = Muted)
-                Icon(Icons.Rounded.Person, contentDescription = "Profile", tint = Muted)
+            } else {
+                val room=selected!!
+                val currentSession=session!!
+                val currentApi=api
+                LaunchedEffect(room.id,currentSession.token) {
+                    socket?.close(1000,"switch room")
+                    socket=currentApi.socket(currentSession.token,room.id){event->
+                        val snap=event.optJSONObject("snapshot")
+                        if(snap!=null){playback=snap.optString("playback_state","paused");position=snap.optLong("position_ms")}
+                        if(event.optString("type")=="error")error=event.optString("message")
+                    }
+                }
+                Column(Modifier.fillMaxSize().padding(22.dp)) {
+                    TextButton(onClick={socket?.close(1000,"back");socket=null;selected=null}){Text("← Все комнаты",color=Muted)}
+                    Spacer(Modifier.height(20.dp));Text("ROOM",color=Muted,letterSpacing=4.sp)
+                    Text(room.name,fontSize=28.sp);Text(room.provider+" · "+room.videoId,color=Muted)
+                    Spacer(Modifier.height(24.dp))
+                    Surface(color=Panel,shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth()){
+                        Column(Modifier.padding(20.dp)){
+                            Text(if(playback=="playing")"Воспроизведение" else "На паузе",fontSize=20.sp)
+                            Text("Позиция: "+(position/1000)+" сек",color=Muted)
+                            Spacer(Modifier.height(16.dp))
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                Button(onClick={socket?.send(JSONObject().put("type","play").put("position_ms",position).put("command_id",UUID.randomUUID().toString()).toString())},modifier=Modifier.weight(1f)){Text("Play")}
+                                OutlinedButton(onClick={socket?.send(JSONObject().put("type","pause").put("position_ms",position).put("command_id",UUID.randomUUID().toString()).toString())},modifier=Modifier.weight(1f)){Text("Pause")}
+                            }
+                            OutlinedButton(onClick={socket?.send(JSONObject().put("type","seek").put("position_ms",position+10000).put("command_id",UUID.randomUUID().toString()).toString())},modifier=Modifier.fillMaxWidth()){Text("+10 секунд")}
+                        }
+                    }
+                    if(error.isNotBlank())Text(error,color=Color(0xFFFF8A80))
+                    Spacer(Modifier.height(16.dp));Text("Синхронизация работает через сервер. Встроенные плееры YouTube/VK будут подключены отдельными адаптерами.",color=Muted)
+                }
             }
         }
     }
+}
+@Composable
+private fun Field(label:String,value:String,secret:Boolean=false,onValue:(String)->Unit) {
+    OutlinedTextField(value=value,onValueChange=onValue,label={Text(label)},singleLine=true,
+        modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),
+        visualTransformation=if(secret)androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)
 }
