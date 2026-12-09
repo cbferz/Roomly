@@ -61,9 +61,11 @@ private class RoomlyApi(base:String) {
         http.newCall(b.build()).execute().use { r ->
             val text=r.body?.string().orEmpty()
             if(!r.isSuccessful) throw IOException(when(r.code){
-                400->"Проверьте данные";401->"Неверный логин или пароль";403->"Нет доступа"
-                404->"Комната не найдена";409->"Аккаунт уже существует или комната заполнена"
-                else->"Ошибка сервера: "+r.code
+                400->"Проверьте данные";401->"Неверный логин, пароль или код"
+                403->"Нет доступа";404->"Заявка на регистрацию не найдена"
+                409->"Email или имя пользователя уже заняты";410->"Срок действия кода истёк"
+                429->"Слишком много попыток. Подождите";502->"Не удалось отправить письмо"
+                503->"Почта не настроена на сервере";else->"Ошибка сервера: "+r.code
             })
             return text
         }
@@ -147,26 +149,48 @@ private fun RoomlyApp() {
                                     }
                                 }
                                 Spacer(Modifier.height(4.dp))
-                                Field("Email или имя пользователя",login){login=it}
-                                if(registering) {
-                                    Field("Имя пользователя",username){username=it}
-                                    Field("Как к вам обращаться",display){display=it}
+                                if(pendingEmail == null) {
+                                    Field("Email или имя пользователя",login){login=it}
+                                    if(registering) {
+                                        Field("Имя пользователя",username){username=it}
+                                        Field("Как к вам обращаться",display){display=it}
+                                    }
+                                    Field("Пароль · минимум 10 символов",password,true){password=it}
+                                } else {
+                                    Text("Мы отправили письмо на",color=Muted,fontSize=13.sp)
+                                    Text(pendingEmail!!,color=TextPrimary,fontSize=15.sp)
+                                    Field("6-значный код",verificationCode){verificationCode=it.filter{ch->ch.isDigit()}.take(6)}
+                                    TextButton(onClick={pendingEmail=null;verificationCode=""}) { Text("Изменить данные регистрации",color=CherryLight) }
+                                    TextButton(enabled=!busy,onClick={
+                                        scope.launch { busy=true; error=""; runCatching { withContext(Dispatchers.IO){api.resendCode(pendingEmail!!)} }
+                                            .onSuccess { error="Новый код отправлен" }.onFailure { error=it.message?:"Ошибка" }; busy=false }
+                                    }) { Text("Отправить код повторно",color=CherryLight) }
                                 }
-                                Field("Пароль · минимум 10 символов",password,true){password=it}
                                 if(error.isNotBlank()) {
                                     Surface(color=Color(0xFF3A2029),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
                                         Text(error,color=Color(0xFFF2A0A8),fontSize=13.sp,modifier=Modifier.padding(12.dp))
                                     }
                                 }
                                 Spacer(Modifier.height(4.dp))
-                                Button(enabled=!busy&&login.isNotBlank()&&password.isNotBlank()&&(!registering||(username.isNotBlank()&&display.isNotBlank())),onClick={
+                                Button(enabled=!busy && (if(pendingEmail!=null) verificationCode.length==6 else login.isNotBlank()&&password.isNotBlank()&&(!registering||(username.isNotBlank()&&display.isNotBlank()))),onClick={
                                     busy=true;error=""
-                                    scope.launch { runCatching { withContext(Dispatchers.IO){api.auth(registering,login,username,password,display)} }
-                                        .onSuccess{session=it}.onFailure{error=it.message?:"Ошибка"};busy=false }
+                                    scope.launch {
+                                        if(pendingEmail!=null) {
+                                            runCatching { withContext(Dispatchers.IO){api.verifyEmail(pendingEmail!!,verificationCode)} }
+                                                .onSuccess{session=it;pendingEmail=null}.onFailure{error=it.message?:"Ошибка"}
+                                        } else if(registering) {
+                                            runCatching { withContext(Dispatchers.IO){api.requestRegistration(login,username,password,display)} }
+                                                .onSuccess{pendingEmail=login.trim();verificationCode=""}.onFailure{error=it.message?:"Ошибка"}
+                                        } else {
+                                            runCatching { withContext(Dispatchers.IO){api.auth(false,login,username,password,display)} }
+                                                .onSuccess{session=it}.onFailure{error=it.message?:"Ошибка"}
+                                        }
+                                        busy=false
+                                    }
                                 },modifier=Modifier.fillMaxWidth().height(54.dp),shape=RoundedCornerShape(16.dp)) {
-                                    Text(if(busy)"Подождите…" else if(registering)"Создать аккаунт" else "Войти в Roomly",fontSize=15.sp)
+                                    Text(if(busy)"Подождите…" else if(pendingEmail!=null)"Подтвердить email" else if(registering)"Отправить код" else "Войти в Roomly",fontSize=15.sp)
                                 }
-                                Text(if(registering)"Продолжая, вы создаёте профиль Roomly." else "Ваши комнаты и просмотр синхронизируются между устройствами.",color=Muted,fontSize=11.sp,lineHeight=16.sp)
+                                Text(if(pendingEmail!=null)"Код действует 10 минут. После подтверждения аккаунт будет создан." else if(registering)"Мы отправим код подтверждения на вашу почту." else "Ваши комнаты и просмотр синхронизируются между устройствами.",color=Muted,fontSize=11.sp,lineHeight=16.sp)
                             }
                         }
                         Spacer(Modifier.height(18.dp))
