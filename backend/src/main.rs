@@ -239,9 +239,10 @@ async fn send_verification_email(config: &SmtpConfig, email: &str, code: &str)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let builder = if config.starttls {
         AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&config.host)
+            .map_err(|_| StatusCode::BAD_GATEWAY)?
     } else {
-        AsyncSmtpTransport::<Tokio1Executor>::relay(&config.host)
-    }.map_err(|_| StatusCode::BAD_GATEWAY)?;
+        AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&config.host)
+    };
     let mailer = builder.port(config.port)
         .credentials(Credentials::new(config.username.clone(), config.password.clone()))
         .build();
