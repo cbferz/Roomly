@@ -42,3 +42,21 @@ PostgreSQL and Redis data are stored in named Docker volumes. SQL migrations are
 The current client supports account registration/login, public watch rooms, membership, WebSocket playback synchronization, and the YouTube embed player. YouTube is the only embedded provider. VK and other official player adapters, chat, invitations, voice/WebRTC, Redis Pub/Sub fan-out across multiple API replicas, and production deployment automation are not yet implemented.
 
 Use HTTPS with a valid certificate for the public API endpoint. Never deploy with the example JWT secret.
+
+
+## Email verification (SMTP)
+
+New registrations are verified with a six-digit email code before a Roomly account is created.
+
+1. Copy `.env.example` to `.env` on the server.
+2. Set a strong unique `JWT_SECRET`, database credentials, and the mailbox password for `film@tendercheck.pro`.
+3. Configure `SMTP_HOST=mail.tendercheck.pro`, `SMTP_PORT=587`, `SMTP_USERNAME=film@tendercheck.pro`, `SMTP_FROM=film@tendercheck.pro`, and `SMTP_STARTTLS=true`.
+4. Keep the real `.env` out of Git. Do not paste SMTP credentials into issues or chat.
+5. Rebuild and restart the backend so the new migration and SMTP settings are loaded.
+
+The API sends a six-digit code that expires after 10 minutes. A code can be resent after 60 seconds; five incorrect attempts invalidate the current verification attempt. Registration endpoints remain unavailable until SMTP credentials are configured.
+
+Endpoints:
+- `POST /api/v1/auth/register` — request a code; body: `email`, `username`, `password`, optional `display_name`.
+- `POST /api/v1/auth/verify-email` — confirm the code; body: `email`, `code`.
+- `POST /api/v1/auth/resend-code` — resend; body: `email`.
