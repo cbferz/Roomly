@@ -3,24 +3,60 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val roomlyVersionCode = providers.environmentVariable("ROOMLY_VERSION_CODE")
+    .orNull
+    ?.toIntOrNull()
+    ?: 1
+
 android {
     namespace = "com.roomly.app"
     compileSdk = 35
+
     defaultConfig {
         applicationId = "com.roomly.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = roomlyVersionCode
+        versionName = "0.1.$roomlyVersionCode"
         buildConfigField("String", "API_BASE_URL", "\"https://film.tendercheck.pro:8083\"")
     }
-    buildFeatures { compose = true; buildConfig = true }
+
+    signingConfigs {
+        create("release") {
+            storeFile = file(
+                providers.environmentVariable("ROOMLY_KEYSTORE_PATH")
+                    .orElse("roomly-release.jks")
+                    .get()
+            )
+            storePassword = providers.environmentVariable("ROOMLY_KEYSTORE_PASSWORD").orNull ?: ""
+            keyAlias = providers.environmentVariable("ROOMLY_KEY_ALIAS").orNull ?: ""
+            keyPassword = providers.environmentVariable("ROOMLY_KEY_PASSWORD").orNull ?: ""
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
 }
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
