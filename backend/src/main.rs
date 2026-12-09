@@ -263,7 +263,11 @@ async fn register(State(state): State<AppState>, Json(body): Json<RegisterReques
         "SELECT EXISTS(SELECT 1 FROM users WHERE lower(email)=$1 OR lower(username)=$2) OR EXISTS(SELECT 1 FROM pending_registrations WHERE lower(username)=$2 AND email<>$1)"
     ).bind(&email).bind(&username).fetch_one(&state.db).await
      .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if taken { return Err(StatusCode::CONFLICT); }
+    if taken { return Err(StatusCode::CONFLICT); }    let recent_request: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pending_registrations WHERE email=$1 AND last_sent_at>now()-interval '60 seconds')"
+    ).bind(&email).fetch_one(&state.db).await
+     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if recent_request { return Err(StatusCode::TOO_MANY_REQUESTS); }
     let salt = SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
     let password_hash = Argon2::default().hash_password(body.password.as_bytes(), &salt)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.to_string();
