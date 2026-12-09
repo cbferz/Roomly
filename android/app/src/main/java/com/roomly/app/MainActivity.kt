@@ -74,6 +74,18 @@ private class RoomlyApi(base:String) {
         val j=JSONObject(request(if(register)"/api/v1/auth/register" else "/api/v1/auth/login",body=data))
         return Session(j.getString("access_token"),j.getJSONObject("user").getString("username"))
     }
+    fun requestRegistration(email:String,username:String,password:String,display:String) {
+        val data=JSONObject().put("email",email).put("username",username).put("password",password).put("display_name",display)
+        request("/api/v1/auth/register",body=data)
+    }
+    fun verifyEmail(email:String,code:String):Session {
+        val data=JSONObject().put("email",email).put("code",code)
+        val j=JSONObject(request("/api/v1/auth/verify-email",body=data))
+        return Session(j.getString("access_token"),j.getJSONObject("user").getString("username"))
+    }
+    fun resendCode(email:String) {
+        request("/api/v1/auth/resend-code",body=JSONObject().put("email",email))
+    }
     fun rooms(token:String):List<Room> {
         val a=JSONArray(request("/api/v1/rooms",token))
         return (0 until a.length()).map { Room.from(a.getJSONObject(it)) }
@@ -97,6 +109,7 @@ private fun RoomlyApp() {
     var login by remember{mutableStateOf("")}; var username by remember{mutableStateOf("")}
     var display by remember{mutableStateOf("")}; var password by remember{mutableStateOf("")}
     var registering by remember{mutableStateOf(false)}; var session by remember{mutableStateOf<Session?>(null)}
+    var pendingEmail by remember{mutableStateOf<String?>(null)}; var verificationCode by remember{mutableStateOf("")}
     var rooms by remember{mutableStateOf(emptyList<Room>())}; var selected by remember{mutableStateOf<Room?>(null)}
     var roomName by remember{mutableStateOf("")}; var provider by remember{mutableStateOf("youtube")}
     var video by remember{mutableStateOf("")}; var joinId by remember{mutableStateOf("")}
