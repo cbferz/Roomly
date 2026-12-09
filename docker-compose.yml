@@ -10,7 +10,7 @@ services:
       RUST_LOG: ${RUST_LOG:-roomly=info,tower_http=info}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
     ports:
-      - "8083:8080"
+      - "127.0.0.1:18083:8080"
     depends_on:
       postgres:
         condition: service_healthy
