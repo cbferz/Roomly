@@ -19,7 +19,7 @@ use tokio::sync::{broadcast, RwLock};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing::{info, warn};
 use uuid::Uuid;
-use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor, transport::smtp::authentication::Credentials, message::Mailbox};
+use lettre::{AsyncSmtpTransport, AsyncTransport, Message as MailMessage, Tokio1Executor, transport::smtp::authentication::Credentials, message::Mailbox};
 use rand::Rng;
 use sha2::{Digest, Sha256};
 
@@ -231,7 +231,7 @@ fn new_verification_code() -> String {
 async fn send_verification_email(config: &SmtpConfig, email: &str, code: &str)
     -> Result<(), StatusCode> {
     let from_address = config.from.parse().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let message = Message::builder()
+    let message = MailMessage::builder()
         .from(Mailbox::new(Some(config.from_name.clone()), from_address))
         .to(email.parse().map_err(|_| StatusCode::BAD_REQUEST)?)
         .subject("Код подтверждения Roomly")
