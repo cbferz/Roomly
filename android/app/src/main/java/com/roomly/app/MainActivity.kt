@@ -28,9 +28,14 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
 
-private val Graphite = Color(0xFF101112)
-private val Panel = Color(0xFF1A1C1F)
-private val Muted = Color(0xFF92969D)
+private val Graphite = Color(0xFF100F12)
+private val Panel = Color(0xFF1B171B)
+private val PanelElevated = Color(0xFF241D23)
+private val Cherry = Color(0xFF8D344E)
+private val CherryLight = Color(0xFFB45B73)
+private val TextPrimary = Color(0xFFF4EEF0)
+private val Muted = Color(0xFFB0A2A8)
+private val Hairline = Color(0xFF3A2C33)
 private val http = OkHttpClient()
 
 class MainActivity : ComponentActivity() {
@@ -98,23 +103,62 @@ private fun RoomlyApp() {
     var playback by remember{mutableStateOf("paused")}; var position by remember{mutableLongStateOf(0L)}; var playbackRevision by remember{mutableLongStateOf(0L)}
     var socket by remember{mutableStateOf<WebSocket?>(null)}
     var busy by remember{mutableStateOf(false)}; var error by remember{mutableStateOf("")}
-    MaterialTheme(colorScheme=darkColorScheme(primary=Color.White,background=Graphite,surface=Panel,onSurface=Color.White)) {
+    MaterialTheme(colorScheme=darkColorScheme(primary=CherryLight,onPrimary=Color.White,secondary=Cherry, onSecondary=Color.White,background=Graphite,surface=Panel,onSurface=TextPrimary,surfaceVariant=PanelElevated,onSurfaceVariant=Muted,outline=Hairline)) {
         Surface(Modifier.fillMaxSize(),color=Graphite) {
             if(session==null) {
-                Column(Modifier.fillMaxSize().padding(24.dp),verticalArrangement=Arrangement.Center) {
-                    Text("ROOMLY",color=Muted,letterSpacing=5.sp); Text("Watch together.",fontSize=32.sp,color=Color.White)
-                    Text("Войдите, чтобы создавать комнаты и смотреть вместе.",color=Muted)
-                    Spacer(Modifier.height(20.dp))
-                    Field("Email или username",login){login=it}
-                    if(registering){Field("Username",username){username=it};Field("Имя",display){display=it}}
-                    Field("Пароль (минимум 10 символов)",password,true){password=it}
-                    if(error.isNotBlank())Text(error,color=Color(0xFFFF8A80))
-                    Button(enabled=!busy&&login.isNotBlank()&&password.isNotBlank(),onClick={
-                        busy=true;error=""
-                        scope.launch { runCatching { withContext(Dispatchers.IO){api.auth(registering,login,username,password,display)} }
-                            .onSuccess{session=it}.onFailure{error=it.message?:"Ошибка"};busy=false }
-                    },modifier=Modifier.fillMaxWidth()){Text(if(busy)"Подождите…" else if(registering)"Создать аккаунт" else "Войти")}
-                    TextButton(onClick={registering=!registering}){Text(if(registering)"Уже есть аккаунт? Войти" else "Регистрация")}
+                BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal=22.dp, vertical=28.dp),contentAlignment=Alignment.Center) {
+                    val compact = maxHeight < 700.dp
+                    Column(Modifier.fillMaxWidth().widthIn(max=440.dp),horizontalAlignment=Alignment.Start) {
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            Surface(shape=RoundedCornerShape(16.dp),color=Cherry,modifier=Modifier.size(46.dp)) {
+                                Box(contentAlignment=Alignment.Center) { Text("R",fontSize=25.sp,color=TextPrimary) }
+                            }
+                            Column {
+                                Text("ROOMLY",color=TextPrimary,letterSpacing=4.sp,fontSize=13.sp)
+                                Text("КИНО ВМЕСТЕ",color=Muted,letterSpacing=2.sp,fontSize=9.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(if(compact)24.dp else 34.dp))
+                        Text(if(registering)"Ваш кинозал начинается здесь" else "Вечер лучше вместе",fontSize=29.sp,lineHeight=35.sp,color=TextPrimary)
+                        Spacer(Modifier.height(8.dp))
+                        Text(if(registering)"Создайте аккаунт, чтобы собирать друзей в одной комнате." else "Войдите в Roomly и продолжайте смотреть вместе.",fontSize=14.sp,lineHeight=21.sp,color=Muted)
+                        Spacer(Modifier.height(22.dp))
+                        Surface(color=Panel,shape=RoundedCornerShape(28.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Hairline),modifier=Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.fillMaxWidth()) {
+                                    Surface(color=if(!registering)Cherry.copy(alpha=.20f) else Color.Transparent,shape=RoundedCornerShape(12.dp),modifier=Modifier.weight(1f)) {
+                                        TextButton(onClick={registering=false},modifier=Modifier.fillMaxWidth()) { Text("Вход",color=if(!registering)CherryLight else Muted) }
+                                    }
+                                    Surface(color=if(registering)Cherry.copy(alpha=.20f) else Color.Transparent,shape=RoundedCornerShape(12.dp),modifier=Modifier.weight(1f)) {
+                                        TextButton(onClick={registering=true},modifier=Modifier.fillMaxWidth()) { Text("Регистрация",color=if(registering)CherryLight else Muted) }
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Field("Email или имя пользователя",login){login=it}
+                                if(registering) {
+                                    Field("Имя пользователя",username){username=it}
+                                    Field("Как к вам обращаться",display){display=it}
+                                }
+                                Field("Пароль · минимум 10 символов",password,true){password=it}
+                                if(error.isNotBlank()) {
+                                    Surface(color=Color(0xFF3A2029),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
+                                        Text(error,color=Color(0xFFF2A0A8),fontSize=13.sp,modifier=Modifier.padding(12.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Button(enabled=!busy&&login.isNotBlank()&&password.isNotBlank()&&(!registering||(username.isNotBlank()&&display.isNotBlank())),onClick={
+                                    busy=true;error=""
+                                    scope.launch { runCatching { withContext(Dispatchers.IO){api.auth(registering,login,username,password,display)} }
+                                        .onSuccess{session=it}.onFailure{error=it.message?:"Ошибка"};busy=false }
+                                },modifier=Modifier.fillMaxWidth().height(54.dp),shape=RoundedCornerShape(16.dp)) {
+                                    Text(if(busy)"Подождите…" else if(registering)"Создать аккаунт" else "Войти в Roomly",fontSize=15.sp)
+                                }
+                                Text(if(registering)"Продолжая, вы создаёте профиль Roomly." else "Ваши комнаты и просмотр синхронизируются между устройствами.",color=Muted,fontSize=11.sp,lineHeight=16.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        Text("СМОТРИТЕ ВМЕСТЕ. БУДЬТЕ РЯДОМ.",color=Muted.copy(alpha=.72f),fontSize=9.sp,letterSpacing=1.6.sp)
+                    }
                 }
             } else if(selected==null) {
                 Column(Modifier.fillMaxSize().padding(horizontal=20.dp)) {
@@ -123,9 +167,9 @@ private fun RoomlyApp() {
                     Row(verticalAlignment=Alignment.CenterVertically){Text("Ваши комнаты",fontSize=20.sp,modifier=Modifier.weight(1f));TextButton(onClick={
                         scope.launch{busy=true;runCatching{withContext(Dispatchers.IO){api.rooms(session!!.token)}}.onSuccess{rooms=it}.onFailure{error=it.message?:"Ошибка"};busy=false}
                     }){Text("Обновить")}}
-                    if(error.isNotBlank())Text(error,color=Color(0xFFFF8A80))
+                    if(error.isNotBlank())Text(error,color=Color(0xFFF2A0A8))
                     LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                        items(rooms,key={it.id}){room->Surface(color=Panel,shape=RoundedCornerShape(20.dp),onClick={selected=room;playback=room.playback;position=room.position;playbackRevision=room.revision}){
+                        items(rooms,key={it.id}){room->Surface(color=Panel,shape=RoundedCornerShape(20.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Hairline),onClick={selected=room;playback=room.playback;position=room.position;playbackRevision=room.revision}){
                             Column(Modifier.fillMaxWidth().padding(16.dp)){Text(room.name,fontSize=18.sp);Text(room.provider+" · "+room.playback+" · "+room.id,fontSize=11.sp,color=Muted)}
                         }}
                         item {
@@ -187,8 +231,9 @@ private fun RoomlyApp() {
 }
 @Composable
 private fun Field(label:String,value:String,secret:Boolean=false,onValue:(String)->Unit) {
-    OutlinedTextField(value=value,onValueChange=onValue,label={Text(label)},singleLine=true,
+    OutlinedTextField(value=value,onValueChange=onValue,label={Text(label)},singleLine=true,shape=RoundedCornerShape(15.dp),
         modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),
+        colors=OutlinedTextFieldDefaults.colors(focusedBorderColor=CherryLight,unfocusedBorderColor=Hairline,focusedLabelColor=CherryLight,unfocusedLabelColor=Muted,cursorColor=CherryLight,focusedTextColor=TextPrimary,unfocusedTextColor=TextPrimary,focusedContainerColor=PanelElevated,unfocusedContainerColor=PanelElevated),
         visualTransformation=if(secret)androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)
 }
 
