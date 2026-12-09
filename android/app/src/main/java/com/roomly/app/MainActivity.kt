@@ -88,8 +88,7 @@ private class RoomlyApi(base:String) {
 @Composable
 private fun RoomlyApp() {
     val scope=rememberCoroutineScope()
-    var apiUrl by remember { mutableStateOf(BuildConfig.API_BASE_URL) }
-    val api=remember(apiUrl){RoomlyApi(apiUrl)}
+    val api=remember { RoomlyApi(BuildConfig.API_BASE_URL) }
     var login by remember{mutableStateOf("")}; var username by remember{mutableStateOf("")}
     var display by remember{mutableStateOf("")}; var password by remember{mutableStateOf("")}
     var registering by remember{mutableStateOf(false)}; var session by remember{mutableStateOf<Session?>(null)}
@@ -105,7 +104,7 @@ private fun RoomlyApp() {
                 Column(Modifier.fillMaxSize().padding(24.dp),verticalArrangement=Arrangement.Center) {
                     Text("ROOMLY",color=Muted,letterSpacing=5.sp); Text("Watch together.",fontSize=32.sp,color=Color.White)
                     Text("Войдите, чтобы создавать комнаты и смотреть вместе.",color=Muted)
-                    Spacer(Modifier.height(20.dp)); Field("Адрес API",apiUrl){apiUrl=it}
+                    Spacer(Modifier.height(20.dp))
                     Field("Email или username",login){login=it}
                     if(registering){Field("Username",username){username=it};Field("Имя",display){display=it}}
                     Field("Пароль (минимум 10 символов)",password,true){password=it}
