@@ -1,10 +1,18 @@
 # Roomly
 
-Roomly is an Android watch-party app with a Rust API. The current runnable slice supports accounts, public rooms, YouTube embeds, and server-broadcast playback controls.
+Roomly is an Android watch-party app with a Rust API.
 
-## Run the backend locally
+## Production API
 
-1. Copy the environment template and generate a real JWT secret:
+The Android app is configured to use:
+
+`https://film.tendercheck.pro:8083`
+
+The API endpoint is fixed in the app build; users do not need to enter or change an API address during sign-in or registration.
+
+## Run the backend
+
+1. Copy the environment template and generate a strong JWT secret:
 
    ```bash
    cp .env.example .env
@@ -19,34 +27,18 @@ Roomly is an Android watch-party app with a Rust API. The current runnable slice
    docker compose logs -f backend
    ```
 
-4. Verify the API:
+4. Verify the API from the server:
 
    ```bash
-   curl http://localhost:8080/api/v1/health
+   curl http://127.0.0.1:8083/api/v1/health
    ```
 
-The API applies SQL migrations automatically at startup. PostgreSQL and Redis data are stored in named Docker volumes.
+Docker maps host port `8083` to the API's internal port `8080`. The app expects HTTPS on `film.tendercheck.pro:8083`; configure a TLS reverse proxy on that public endpoint and proxy requests to `http://127.0.0.1:8083` (or change the container binding to a private upstream port if the proxy shares the host). Do not expose the plain HTTP upstream directly to the public internet.
 
-## Run Android
+PostgreSQL and Redis data are stored in named Docker volumes. SQL migrations are applied automatically at API startup.
 
-Open `android/` in Android Studio and run the `app` configuration, or use the GitHub Actions `roomly-debug-apk` artifact after a successful CI run.
+## Current functionality and limitations
 
-- Android emulator: use `http://10.0.2.2:8080` as the API URL.
-- Physical device on the same LAN: use `http://<computer-LAN-IP>:8080`.
-- Hosted server: use an HTTPS API URL.
+The current client supports account registration/login, public watch rooms, membership, WebSocket playback synchronization, and the YouTube embed player. YouTube is the only embedded provider. VK and other official player adapters, chat, invitations, voice/WebRTC, Redis Pub/Sub fan-out across multiple API replicas, and production deployment automation are not yet implemented.
 
-The API URL can be changed on the sign-in screen. Debug builds allow local HTTP; release builds do not.
-
-## First two-device test
-
-1. Register an account on each device.
-2. On device one, create a public room with provider `youtube` and a YouTube video ID or URL.
-3. Copy the room UUID shown in the room list.
-4. On device two, enter that UUID under **Join public room**.
-5. Open the room on both devices and use Roomly's Play, Pause, and +10 seconds controls.
-
-## Current limitations
-
-YouTube is the only embedded player. Playback commands and the latest room state are persisted in PostgreSQL and broadcast between connected clients handled by the same API process. Redis Pub/Sub, multi-instance fan-out, player-originated state reporting, provider adapters for VK and other platforms, invitations, chat, voice, and release signing are not yet implemented.
-
-Do not expose a debug HTTP deployment to the public internet. Use HTTPS, a strong secret, and a hardened production configuration before public use.
+Use HTTPS with a valid certificate for the public API endpoint. Never deploy with the example JWT secret.
