@@ -27,7 +27,7 @@ jobs:
       - name: Build backend container
         run: docker build -t roomly-api:ci .
   android:
-    name: Android debug APK
+    name: Android APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,10 +43,55 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
-      - name: Build debug APK
+      - name: Build debug APK (pull requests)
+        if: github.event_name == 'pull_request'
         working-directory: android
+        env:
+          ROOMLY_VERSION_CODE: ${{ github.run_number }}
         run: gradle assembleDebug
-      - uses: actions/upload-artifact@v4
+      - name: Restore release signing key
+        if: github.event_name != 'pull_request'
+        env:
+          ROOMLY_SIGNING_KEY_BASE64: ${{ secrets.ROOMLY_SIGNING_KEY_BASE64 }}
+        run: |
+          test -n "$ROOMLY_SIGNING_KEY_BASE64" || {
+            echo "::error::Missing GitHub Secret ROOMLY_SIGNING_KEY_BASE64"
+            exit 1
+          }
+          mkdir -p "$RUNNER_TEMP/roomly-signing"
+          printf '%s' "$ROOMLY_SIGNING_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/roomly-signing/roomly-release.jks"
+          chmod 600 "$RUNNER_TEMP/roomly-signing/roomly-release.jks"
+      - name: Build signed release APK
+        if: github.event_name != 'pull_request'
+        working-directory: android
+        env:
+          ROOMLY_VERSION_CODE: ${{ github.run_number }}
+          ROOMLY_KEYSTORE_PATH: ${{ runner.temp }}/roomly-signing/roomly-release.jks
+          ROOMLY_KEYSTORE_PASSWORD: ${{ secrets.ROOMLY_KEYSTORE_PASSWORD }}
+          ROOMLY_KEY_ALIAS: ${{ secrets.ROOMLY_KEY_ALIAS }}
+          ROOMLY_KEY_PASSWORD: ${{ secrets.ROOMLY_KEY_PASSWORD }}
+        run: |
+          test -n "$ROOMLY_KEYSTORE_PASSWORD"
+          test -n "$ROOMLY_KEY_ALIAS"
+          test -n "$ROOMLY_KEY_PASSWORD"
+          gradle assembleRelease
+      - name: Verify release APK signature
+        if: github.event_name != 'pull_request'
+        run: |
+          APK="$(find android/app/build/outputs/apk/release -name '*.apk' -print -quit)"
+          test -n "$APK"
+          apksigner verify --verbose "$APK"
+      - name: Upload signed release APK
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: roomly-release-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload debug APK
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
         with:
           name: roomly-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
@@ -113,22 +158,22 @@ jobs:
             sleep 2
           done
           jq -e '.ok == true' /tmp/health.json
-          curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/register             -H 'content-type: application/json'             -d '{"email":"one@example.test","username":"roomly_one","password":"RoomlyTestPass123!"}' | jq -e '.message == "verification_code_sent"'
+          curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/register -H 'content-type: application/json' -d '{"email":"one@example.test","username":"roomly_one","password":"RoomlyTestPass123!"}' | jq -e '.message == "verification_code_sent"'
           for attempt in $(seq 1 20); do test -s /tmp/roomly-verification-code && break; sleep 1; done
           CODE_ONE=$(cat /tmp/roomly-verification-code)
-          FIRST=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/verify-email             -H 'content-type: application/json'             -d "{\"email\":\"one@example.test\",\"code\":\"$CODE_ONE\"}")
+          FIRST=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/verify-email -H 'content-type: application/json' -d "{\"email\":\"one@example.test\",\"code\":\"$CODE_ONE\"}")
           TOKEN_ONE=$(echo "$FIRST" | jq -r '.access_token')
           test -n "$TOKEN_ONE"
-          curl -fsS http://127.0.0.1:8080/api/v1/auth/me             -H "Authorization: Bearer $TOKEN_ONE" | jq -e '.username == "roomly_one"'
-          ROOM=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/rooms             -H "Authorization: Bearer $TOKEN_ONE" -H 'content-type: application/json'             -d '{"name":"CI watch room","visibility":"public","provider":"youtube","video_id":"dQw4w9WgXcQ"}')
+          curl -fsS http://127.0.0.1:8080/api/v1/auth/me -H "Authorization: Bearer $TOKEN_ONE" | jq -e '.username == "roomly_one"'
+          ROOM=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/rooms -H "Authorization: Bearer $TOKEN_ONE" -H 'content-type: application/json' -d '{"name":"CI watch room","visibility":"public","provider":"youtube","video_id":"dQw4w9WgXcQ"}')
           ROOM_ID=$(echo "$ROOM" | jq -r '.id')
           test -n "$ROOM_ID"
           rm -f /tmp/roomly-verification-code
-          curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/register             -H 'content-type: application/json'             -d '{"email":"two@example.test","username":"roomly_two","password":"RoomlyTestPass123!"}' | jq -e '.message == "verification_code_sent"'
+          curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/register -H 'content-type: application/json' -d '{"email":"two@example.test","username":"roomly_two","password":"RoomlyTestPass123!"}' | jq -e '.message == "verification_code_sent"'
           for attempt in $(seq 1 20); do test -s /tmp/roomly-verification-code && break; sleep 1; done
           CODE_TWO=$(cat /tmp/roomly-verification-code)
-          SECOND=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/verify-email             -H 'content-type: application/json'             -d "{\"email\":\"two@example.test\",\"code\":\"$CODE_TWO\"}")
+          SECOND=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/verify-email -H 'content-type: application/json' -d "{\"email\":\"two@example.test\",\"code\":\"$CODE_TWO\"}")
           TOKEN_TWO=$(echo "$SECOND" | jq -r '.access_token')
-          curl -fsS -X POST "http://127.0.0.1:8080/api/v1/rooms/$ROOM_ID/join"             -H "Authorization: Bearer $TOKEN_TWO" -o /dev/null
-          curl -fsS http://127.0.0.1:8080/api/v1/rooms             -H "Authorization: Bearer $TOKEN_TWO" | jq -e 'length == 1'
-          curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/login             -H 'content-type: application/json'             -d '{"login":"roomly_one","password":"RoomlyTestPass123!"}' | jq -e '.access_token != null'
+          curl -fsS -X POST "http://127.0.0.1:8080/api/v1/rooms/$ROOM_ID/join" -H "Authorization: Bearer $TOKEN_TWO" -o /dev/null
+          curl -fsS http://127.0.0.1:8080/api/v1/rooms -H "Authorization: Bearer $TOKEN_TWO" | jq -e 'length == 1'
+          curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/login -H 'content-type: application/json' -d '{"login":"roomly_one","password":"RoomlyTestPass123!"}' | jq -e '.access_token != null'
