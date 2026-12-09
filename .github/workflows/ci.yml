@@ -123,6 +123,7 @@ jobs:
           ROOM=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/rooms             -H "Authorization: Bearer $TOKEN_ONE" -H 'content-type: application/json'             -d '{"name":"CI watch room","visibility":"public","provider":"youtube","video_id":"dQw4w9WgXcQ"}')
           ROOM_ID=$(echo "$ROOM" | jq -r '.id')
           test -n "$ROOM_ID"
+          rm -f /tmp/roomly-verification-code
           curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/register             -H 'content-type: application/json'             -d '{"email":"two@example.test","username":"roomly_two","password":"RoomlyTestPass123!"}' | jq -e '.message == "verification_code_sent"'
           for attempt in $(seq 1 20); do test -s /tmp/roomly-verification-code && break; sleep 1; done
           CODE_TWO=$(cat /tmp/roomly-verification-code)
