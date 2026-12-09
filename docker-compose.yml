@@ -9,6 +9,13 @@ services:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       RUST_LOG: ${RUST_LOG:-roomly=info,tower_http=info}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      SMTP_HOST: ${SMTP_HOST:-mail.tendercheck.pro}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-film@tendercheck.pro}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-film@tendercheck.pro}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Roomly}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
     ports:
       - "127.0.0.1:18083:8080"
     depends_on:
