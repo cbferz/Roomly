@@ -19,6 +19,9 @@ use tokio::sync::{broadcast, RwLock};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing::{info, warn};
 use uuid::Uuid;
+use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor, transport::smtp::authentication::Credentials, message::Mailbox};
+use rand::Rng;
+use sha2::{Digest, Sha256};
 
 #[derive(Clone)]
 struct AppState {
@@ -26,6 +29,12 @@ struct AppState {
     redis: redis::Client,
     jwt_secret: Arc<String>,
     rooms: Arc<RwLock<HashMap<Uuid, RoomRuntime>>>,
+    smtp: Option<SmtpConfig>,
+}
+#[derive(Clone)]
+struct SmtpConfig {
+    host: String, port: u16, username: String, password: String,
+    from: String, from_name: String, starttls: bool,
 }
 #[derive(Clone)]
 struct RoomRuntime {
@@ -73,6 +82,10 @@ struct LoginRequest {
     login: String,
     password: String,
 }
+#[derive(Deserialize)]
+struct VerifyEmailRequest { email: String, code: String }
+#[derive(Deserialize)]
+struct ResendCodeRequest { email: String }
 #[derive(Serialize)]
 struct UserDto {
     id: Uuid,
@@ -126,15 +139,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let db = PgPoolOptions::new().max_connections(20).connect(&database_url).await?;
     let redis = redis::Client::open(redis_url)?;
+    let smtp = match (env::var("SMTP_HOST").ok(), env::var("SMTP_USERNAME").ok(),
+        env::var("SMTP_PASSWORD").ok(), env::var("SMTP_FROM").ok()) {
+        (Some(host), Some(username), Some(password), Some(from))
+            if !host.is_empty() && !username.is_empty() && !password.is_empty() && !from.is_empty() =>
+            Some(SmtpConfig {
+                host, port: env::var("SMTP_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(587),
+                username, password, from,
+                from_name: env::var("SMTP_FROM_NAME").unwrap_or_else(|_| "Roomly".into()),
+                starttls: env::var("SMTP_STARTTLS").map(|v| v != "false").unwrap_or(true),
+            }),
+        _ => None,
+    };
+    if smtp.is_none() { warn!("SMTP is not configured; registration email endpoints are disabled"); }
     sqlx::migrate::Migrator::new(std::path::Path::new("./migrations")).await?.run(&db).await?;
 
     let state = AppState {
         db, redis, jwt_secret: Arc::new(jwt_secret),
-        rooms: Arc::new(RwLock::new(HashMap::new())),
+        rooms: Arc::new(RwLock::new(HashMap::new())), smtp,
     };
     let app = Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/auth/register", post(register))
+        .route("/api/v1/auth/verify-email", post(verify_email))
+        .route("/api/v1/auth/resend-code", post(resend_code))
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/me", get(me))
         .route("/api/v1/rooms", get(list_rooms).post(create_room))
@@ -188,25 +216,116 @@ fn valid_identity(email: &str, username: &str, password: &str) -> bool {
         && username.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
         && password.len() >= 10 && password.len() <= 128
 }
+fn verification_hash(email: &str, code: &str, secret: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(secret.as_bytes());
+    hasher.update(b":roomly-email-verification:");
+    hasher.update(email.as_bytes());
+    hasher.update(b":");
+    hasher.update(code.as_bytes());
+    hex::encode(hasher.finalize())
+}
+fn new_verification_code() -> String {
+    format!("{:06}", rand::thread_rng().gen_range(0..1_000_000))
+}
+async fn send_verification_email(config: &SmtpConfig, email: &str, code: &str)
+    -> Result<(), StatusCode> {
+    let from_address = config.from.parse().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let message = Message::builder()
+        .from(Mailbox::new(Some(config.from_name.clone()), from_address))
+        .to(email.parse().map_err(|_| StatusCode::BAD_REQUEST)?)
+        .subject("Код подтверждения Roomly")
+        .body(format!("Ваш код подтверждения Roomly: {}\n\nКод действует 10 минут. Никому не сообщайте его. Если вы не регистрировались в Roomly, проигнорируйте это письмо.", code))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let builder = if config.starttls {
+        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&config.host)
+    } else {
+        AsyncSmtpTransport::<Tokio1Executor>::relay(&config.host)
+    }.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let mailer = builder.port(config.port)
+        .credentials(Credentials::new(config.username.clone(), config.password.clone()))
+        .build();
+    mailer.send(message).await.map_err(|error| {
+        warn!(%error, "Roomly verification email delivery failed");
+        StatusCode::BAD_GATEWAY
+    })?;
+    Ok(())
+}
 async fn register(State(state): State<AppState>, Json(body): Json<RegisterRequest>)
-    -> Result<Json<AuthResponse>, StatusCode> {
+    -> Result<(StatusCode, Json<serde_json::Value>), StatusCode> {
+    let smtp = state.smtp.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let email = body.email.trim().to_ascii_lowercase();
     let username = body.username.trim().to_ascii_lowercase();
     if !valid_identity(&email, &username, &body.password) { return Err(StatusCode::BAD_REQUEST); }
     let display_name = body.display_name.unwrap_or_else(|| username.clone()).trim().to_string();
     if display_name.is_empty() || display_name.len() > 64 { return Err(StatusCode::BAD_REQUEST); }
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE lower(email)=$1 OR lower(username)=$2) OR EXISTS(SELECT 1 FROM pending_registrations WHERE lower(username)=$2 AND email<>$1)"
+    ).bind(&email).bind(&username).fetch_one(&state.db).await
+     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if taken { return Err(StatusCode::CONFLICT); }
     let salt = SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
     let password_hash = Argon2::default().hash_password(body.password.as_bytes(), &salt)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.to_string();
-    let row = sqlx::query_as::<_, (Uuid, String, String, String)>(
-        "INSERT INTO users (email, username, password_hash, display_name) VALUES ($1,$2,$3,$4) RETURNING id,email,username,display_name"
-    ).bind(&email).bind(&username).bind(password_hash).bind(&display_name)
-     .fetch_one(&state.db).await.map_err(|e| {
-        if e.to_string().contains("unique") { StatusCode::CONFLICT } else { StatusCode::INTERNAL_SERVER_ERROR }
-     })?;
-    let token = issue_token(row.0, &state.jwt_secret)?;
+    let code = new_verification_code();
+    let code_hash = verification_hash(&email, &code, &state.jwt_secret);
+    sqlx::query("INSERT INTO pending_registrations (email,username,password_hash,display_name,code_hash,expires_at,last_sent_at,attempts) VALUES ($1,$2,$3,$4,$5,now()+interval '10 minutes',now(),0) ON CONFLICT (email) DO UPDATE SET username=EXCLUDED.username,password_hash=EXCLUDED.password_hash,display_name=EXCLUDED.display_name,code_hash=EXCLUDED.code_hash,expires_at=EXCLUDED.expires_at,last_sent_at=now(),attempts=0,created_at=now()")
+        .bind(&email).bind(&username).bind(password_hash).bind(&display_name).bind(&code_hash)
+        .execute(&state.db).await.map_err(|e| {
+            if e.to_string().contains("unique") { StatusCode::CONFLICT } else { StatusCode::INTERNAL_SERVER_ERROR }
+        })?;
+    send_verification_email(smtp, &email, &code).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"message":"verification_code_sent","expires_in":600,"resend_after":60}))))
+}
+async fn verify_email(State(state): State<AppState>, Json(body): Json<VerifyEmailRequest>)
+    -> Result<Json<AuthResponse>, StatusCode> {
+    let email = body.email.trim().to_ascii_lowercase();
+    let code = body.code.trim();
+    if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) { return Err(StatusCode::BAD_REQUEST); }
+    let row = sqlx::query_as::<_, (String,String,String,String,chrono::DateTime<Utc>,i32)>(
+        "SELECT username,password_hash,display_name,code_hash,expires_at,attempts FROM pending_registrations WHERE email=$1"
+    ).bind(&email).fetch_optional(&state.db).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+     .ok_or(StatusCode::NOT_FOUND)?;
+    if row.5 >= 5 { return Err(StatusCode::TOO_MANY_REQUESTS); }
+    if row.4 <= Utc::now() {
+        sqlx::query("DELETE FROM pending_registrations WHERE email=$1").bind(&email).execute(&state.db).await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        return Err(StatusCode::GONE);
+    }
+    let expected = verification_hash(&email, code, &state.jwt_secret);
+    if row.3 != expected {
+        sqlx::query("UPDATE pending_registrations SET attempts=attempts+1 WHERE email=$1")
+            .bind(&email).execute(&state.db).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let mut tx = state.db.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let user = sqlx::query_as::<_, (Uuid,String,String,String)>(
+        "INSERT INTO users (email,username,password_hash,display_name) VALUES ($1,$2,$3,$4) RETURNING id,email,username,display_name"
+    ).bind(&email).bind(&row.0).bind(&row.1).bind(&row.2).fetch_one(&mut *tx).await
+      .map_err(|e| if e.to_string().contains("unique") { StatusCode::CONFLICT } else { StatusCode::INTERNAL_SERVER_ERROR })?;
+    sqlx::query("DELETE FROM pending_registrations WHERE email=$1").bind(&email).execute(&mut *tx).await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let token = issue_token(user.0, &state.jwt_secret)?;
     Ok(Json(AuthResponse { access_token: token, token_type: "Bearer", expires_in: 604800,
-        user: UserDto { id: row.0, email: row.1, username: row.2, display_name: row.3 } }))
+        user: UserDto { id:user.0,email:user.1,username:user.2,display_name:user.3 } }))
+}
+async fn resend_code(State(state): State<AppState>, Json(body): Json<ResendCodeRequest>)
+    -> Result<Json<serde_json::Value>, StatusCode> {
+    let smtp = state.smtp.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let email = body.email.trim().to_ascii_lowercase();
+    let last_sent: Option<chrono::DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT last_sent_at FROM pending_registrations WHERE email=$1"
+    ).bind(&email).fetch_optional(&state.db).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let last_sent = last_sent.ok_or(StatusCode::NOT_FOUND)?;
+    if last_sent > Utc::now() - Duration::seconds(60) { return Err(StatusCode::TOO_MANY_REQUESTS); }
+    let code = new_verification_code();
+    let hash = verification_hash(&email, &code, &state.jwt_secret);
+    let changed = sqlx::query("UPDATE pending_registrations SET code_hash=$2,expires_at=now()+interval '10 minutes',last_sent_at=now(),attempts=0 WHERE email=$1")
+        .bind(&email).bind(hash).execute(&state.db).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if changed.rows_affected()==0 { return Err(StatusCode::NOT_FOUND); }
+    send_verification_email(smtp, &email, &code).await?;
+    Ok(Json(json!({"message":"verification_code_sent","expires_in":600,"resend_after":60})))
 }
 async fn login(State(state): State<AppState>, Json(body): Json<LoginRequest>)
     -> Result<Json<AuthResponse>, StatusCode> {
