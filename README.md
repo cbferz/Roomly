@@ -6,7 +6,7 @@ Roomly is an Android watch-party app with a Rust API.
 
 The Android app is configured to use:
 
-`https://film.tendercheck.pro:8083`
+`https://film.tendercheck.pro:8086`
 
 The API endpoint is fixed in the app build; users do not need to enter or change an API address during sign-in or registration.
 
@@ -30,10 +30,10 @@ The API endpoint is fixed in the app build; users do not need to enter or change
 4. Verify the API from the server:
 
    ```bash
-   curl http://127.0.0.1:18083/api/v1/health
+   curl http://127.0.0.1:18086/api/v1/health
    ```
 
-Docker exposes the API only on `127.0.0.1:18083` and forwards it to the container port `8080`. Configure the TLS reverse proxy to listen publicly on `film.tendercheck.pro:8083` and proxy HTTP requests to `http://127.0.0.1:18083`. The Android app connects over HTTPS to the public endpoint. Do not expose the plain HTTP upstream directly to the internet.
+Docker exposes the API only on `127.0.0.1:18086` and forwards it to the container port `8080`. Configure the TLS reverse proxy to listen publicly on `film.tendercheck.pro:8086` and proxy HTTP requests to `http://127.0.0.1:18086`. The Android app connects over HTTPS to the public endpoint. Do not expose the plain HTTP upstream directly to the internet.
 
 PostgreSQL and Redis data are stored in named Docker volumes. SQL migrations are applied automatically at API startup.
 
