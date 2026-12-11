@@ -17,7 +17,7 @@ services:
       SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Roomly}
       SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
     ports:
-      - "127.0.0.1:18083:8080"
+      - "127.0.0.1:18086:8080"
     depends_on:
       postgres:
         condition: service_healthy
