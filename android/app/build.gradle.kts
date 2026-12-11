@@ -19,7 +19,7 @@ android {
         targetSdk = 35
         versionCode = roomlyVersionCode
         versionName = "0.1.$roomlyVersionCode"
-        buildConfigField("String", "API_BASE_URL", "\"https://film.tendercheck.pro:8083\"")
+        buildConfigField("String", "API_BASE_URL", "\"https://film.tendercheck.pro:8086\"")
     }
 
     signingConfigs {
