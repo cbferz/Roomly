@@ -128,8 +128,6 @@ jobs:
       DATABASE_URL: postgres://roomly:roomly_test_password@localhost:5432/roomly
       REDIS_URL: redis://localhost:6379
       JWT_SECRET: roomly-ci-secret-with-more-than-thirty-two-bytes
-      TURNSTILE_SECRET_KEY: roomly-ci-turnstile-secret
-      TURNSTILE_VERIFY_URL: http://127.0.0.1:2526/siteverify
       ROOMLY_HOST: 127.0.0.1
       ROOMLY_PORT: 8080
     defaults:
@@ -139,11 +137,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Start mock Turnstile verifier
-        run: python3 tests/mock_turnstile.py > /tmp/roomly-turnstile.log 2>&1 &
       - name: Build API
         run: cargo build --bin roomly
-      - name: Exercise CAPTCHA registration, login and room sharing
+      - name: Exercise registration, login and room sharing
         run: |
           ./target/debug/roomly > /tmp/roomly-api.log 2>&1 &
           API_PID=$!
@@ -153,14 +149,14 @@ jobs:
             sleep 2
           done
           jq -e '.ok == true' /tmp/health.json
-          FIRST=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/register -H 'content-type: application/json' -d '{"email":"one@example.test","username":"roomly_one","password":"RoomlyTestPass123!","captcha_token":"valid-turnstile-token"}')
+          FIRST=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/register -H 'content-type: application/json' -d '{"email":"one@example.test","username":"roomly_one","password":"RoomlyTestPass123!"}')
           TOKEN_ONE=$(echo "$FIRST" | jq -r '.access_token')
           test -n "$TOKEN_ONE" && test "$TOKEN_ONE" != "null"
           curl -fsS http://127.0.0.1:8080/api/v1/auth/me -H "Authorization: Bearer $TOKEN_ONE" | jq -e '.username == "roomly_one"'
           ROOM=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/rooms -H "Authorization: Bearer $TOKEN_ONE" -H 'content-type: application/json' -d '{"name":"CI watch room","visibility":"public","provider":"youtube","video_id":"dQw4w9WgXcQ"}')
           ROOM_ID=$(echo "$ROOM" | jq -r '.id')
           test -n "$ROOM_ID"
-          SECOND=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/register -H 'content-type: application/json' -d '{"email":"two@example.test","username":"roomly_two","password":"RoomlyTestPass123!","captcha_token":"valid-turnstile-token"}')
+          SECOND=$(curl -fsS -X POST http://127.0.0.1:8080/api/v1/auth/register -H 'content-type: application/json' -d '{"email":"two@example.test","username":"roomly_two","password":"RoomlyTestPass123!"}')
           TOKEN_TWO=$(echo "$SECOND" | jq -r '.access_token')
           test -n "$TOKEN_TWO" && test "$TOKEN_TWO" != "null"
           curl -fsS -X POST "http://127.0.0.1:8080/api/v1/rooms/$ROOM_ID/join" -H "Authorization: Bearer $TOKEN_TWO" -o /dev/null
