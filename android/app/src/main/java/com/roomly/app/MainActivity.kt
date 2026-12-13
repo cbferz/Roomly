@@ -1,9 +1,14 @@
 package com.roomly.app
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,32 +66,25 @@ private class RoomlyApi(base:String) {
         http.newCall(b.build()).execute().use { r ->
             val text=r.body?.string().orEmpty()
             if(!r.isSuccessful) throw IOException(when(r.code){
-                400->"Проверьте данные";401->"Неверный логин, пароль или код"
-                403->"Нет доступа";404->"Заявка на регистрацию не найдена"
-                409->"Email или имя пользователя уже заняты";410->"Срок действия кода истёк"
-                429->"Слишком много попыток. Подождите";502->"Не удалось отправить письмо"
-                503->"Почта не настроена на сервере";else->"Ошибка сервера: "+r.code
+                400->"Проверьте данные";401->"Неверный логин или пароль"
+                403->"Проверка CAPTCHA не пройдена. Попробуйте ещё раз"
+                409->"Email или имя пользователя уже заняты"
+                429->"Слишком много попыток. Подождите";502->"Не удалось связаться с CAPTCHA"
+                503->"CAPTCHA не настроена на сервере";else->"Ошибка сервера: "+r.code
             })
             return text
         }
     }
-    fun auth(register:Boolean,login:String,username:String,password:String,display:String):Session {
-        val data=if(register) JSONObject().put("email",login).put("username",username).put("password",password).put("display_name",display)
-            else JSONObject().put("login",login).put("password",password)
-        val j=JSONObject(request(if(register)"/api/v1/auth/register" else "/api/v1/auth/login",body=data))
+    fun auth(login:String,password:String):Session {
+        val data=JSONObject().put("login",login).put("password",password)
+        val j=JSONObject(request("/api/v1/auth/login",body=data))
         return Session(j.getString("access_token"),j.getJSONObject("user").getString("username"))
     }
-    fun requestRegistration(email:String,username:String,password:String,display:String) {
-        val data=JSONObject().put("email",email).put("username",username).put("password",password).put("display_name",display)
-        request("/api/v1/auth/register",body=data)
-    }
-    fun verifyEmail(email:String,code:String):Session {
-        val data=JSONObject().put("email",email).put("code",code)
-        val j=JSONObject(request("/api/v1/auth/verify-email",body=data))
+    fun register(email:String,username:String,password:String,display:String,captchaToken:String):Session {
+        val data=JSONObject().put("email",email).put("username",username).put("password",password)
+            .put("display_name",display).put("captcha_token",captchaToken)
+        val j=JSONObject(request("/api/v1/auth/register",body=data))
         return Session(j.getString("access_token"),j.getJSONObject("user").getString("username"))
-    }
-    fun resendCode(email:String) {
-        request("/api/v1/auth/resend-code",body=JSONObject().put("email",email))
     }
     fun rooms(token:String):List<Room> {
         val a=JSONArray(request("/api/v1/rooms",token))
@@ -110,8 +108,9 @@ private fun RoomlyApp() {
     val api=remember { RoomlyApi(BuildConfig.API_BASE_URL) }
     var login by remember{mutableStateOf("")}; var username by remember{mutableStateOf("")}
     var display by remember{mutableStateOf("")}; var password by remember{mutableStateOf("")}
+    var repeatPassword by remember{mutableStateOf("")}; var captchaToken by remember{mutableStateOf("")}
+    var captchaEpoch by remember{mutableIntStateOf(0)}
     var registering by remember{mutableStateOf(false)}; var session by remember{mutableStateOf<Session?>(null)}
-    var pendingEmail by remember{mutableStateOf<String?>(null)}; var verificationCode by remember{mutableStateOf("")}
     var rooms by remember{mutableStateOf(emptyList<Room>())}; var selected by remember{mutableStateOf<Room?>(null)}
     var roomName by remember{mutableStateOf("")}; var provider by remember{mutableStateOf("youtube")}
     var video by remember{mutableStateOf("")}; var joinId by remember{mutableStateOf("")}
@@ -121,9 +120,11 @@ private fun RoomlyApp() {
     MaterialTheme(colorScheme=darkColorScheme(primary=CherryLight,onPrimary=Color.White,secondary=Cherry, onSecondary=Color.White,background=Graphite,surface=Panel,onSurface=TextPrimary,surfaceVariant=PanelElevated,onSurfaceVariant=Muted,outline=Hairline)) {
         Surface(Modifier.fillMaxSize(),color=Graphite) {
             if(session==null) {
-                BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal=22.dp, vertical=28.dp),contentAlignment=Alignment.Center) {
+                BoxWithConstraints(Modifier.fillMaxSize(),contentAlignment=Alignment.TopCenter) {
                     val compact = maxHeight < 700.dp
-                    Column(Modifier.fillMaxWidth().widthIn(max=440.dp),horizontalAlignment=Alignment.Start) {
+                    Column(Modifier.fillMaxWidth().widthIn(max=440.dp).imePadding()
+                        .verticalScroll(rememberScrollState()).padding(horizontal=22.dp, vertical=20.dp),
+                        horizontalAlignment=Alignment.Start) {
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                             Surface(shape=RoundedCornerShape(16.dp),color=Cherry,modifier=Modifier.size(46.dp)) {
                                 Box(contentAlignment=Alignment.Center) { Text("R",fontSize=25.sp,color=TextPrimary) }
@@ -149,22 +150,19 @@ private fun RoomlyApp() {
                                     }
                                 }
                                 Spacer(Modifier.height(4.dp))
-                                if(pendingEmail == null) {
-                                    Field("Email или имя пользователя",login){login=it}
-                                    if(registering) {
-                                        Field("Имя пользователя",username){username=it}
-                                        Field("Как к вам обращаться",display){display=it}
+                                Field(if(registering)"Email" else "Email или имя пользователя",login){login=it}
+                                if(registering) {
+                                    Field("Имя пользователя",username){username=it}
+                                    Field("Как к вам обращаться",display){display=it}
+                                }
+                                Field("Пароль · минимум 10 символов",password,true){password=it}
+                                if(registering) {
+                                    Field("Повторите пароль",repeatPassword,true){repeatPassword=it}
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("Подтвердите, что вы не робот",color=Muted,fontSize=13.sp)
+                                    key(captchaEpoch) {
+                                        TurnstileCaptcha(onToken={captchaToken=it},modifier=Modifier.fillMaxWidth())
                                     }
-                                    Field("Пароль · минимум 10 символов",password,true){password=it}
-                                } else {
-                                    Text("Мы отправили письмо на",color=Muted,fontSize=13.sp)
-                                    Text(pendingEmail!!,color=TextPrimary,fontSize=15.sp)
-                                    Field("6-значный код",verificationCode){verificationCode=it.filter{ch->ch.isDigit()}.take(6)}
-                                    TextButton(onClick={pendingEmail=null;verificationCode=""}) { Text("Изменить данные регистрации",color=CherryLight) }
-                                    TextButton(enabled=!busy,onClick={
-                                        scope.launch { busy=true; error=""; runCatching { withContext(Dispatchers.IO){api.resendCode(pendingEmail!!)} }
-                                            .onSuccess { error="Новый код отправлен" }.onFailure { error=it.message?:"Ошибка" }; busy=false }
-                                    }) { Text("Отправить код повторно",color=CherryLight) }
                                 }
                                 if(error.isNotBlank()) {
                                     Surface(color=Color(0xFF3A2029),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
@@ -172,25 +170,28 @@ private fun RoomlyApp() {
                                     }
                                 }
                                 Spacer(Modifier.height(4.dp))
-                                Button(enabled=!busy && (if(pendingEmail!=null) verificationCode.length==6 else login.isNotBlank()&&password.isNotBlank()&&(!registering||(username.isNotBlank()&&display.isNotBlank()))),onClick={
-                                    busy=true;error=""
-                                    scope.launch {
-                                        if(pendingEmail!=null) {
-                                            runCatching { withContext(Dispatchers.IO){api.verifyEmail(pendingEmail!!,verificationCode)} }
-                                                .onSuccess{session=it;pendingEmail=null}.onFailure{error=it.message?:"Ошибка"}
-                                        } else if(registering) {
-                                            runCatching { withContext(Dispatchers.IO){api.requestRegistration(login,username,password,display)} }
-                                                .onSuccess{pendingEmail=login.trim();verificationCode=""}.onFailure{error=it.message?:"Ошибка"}
-                                        } else {
-                                            runCatching { withContext(Dispatchers.IO){api.auth(false,login,username,password,display)} }
-                                                .onSuccess{session=it}.onFailure{error=it.message?:"Ошибка"}
+                                Button(enabled=!busy && login.isNotBlank()&&password.isNotBlank()&&
+                                    (!registering||(username.isNotBlank()&&display.isNotBlank()&&
+                                        repeatPassword==password&&captchaToken.isNotBlank())),
+                                    onClick={
+                                        busy=true;error=""
+                                        scope.launch {
+                                            if(registering) {
+                                                runCatching { withContext(Dispatchers.IO){
+                                                    api.register(login,username,password,display,captchaToken)
+                                                }}.onSuccess{session=it}.onFailure{error=it.message?:"Ошибка"}
+                                                captchaToken=""
+                                                captchaEpoch++
+                                            } else {
+                                                runCatching { withContext(Dispatchers.IO){api.auth(login,password)} }
+                                                    .onSuccess{session=it}.onFailure{error=it.message?:"Ошибка"}
+                                            }
+                                            busy=false
                                         }
-                                        busy=false
-                                    }
-                                },modifier=Modifier.fillMaxWidth().height(54.dp),shape=RoundedCornerShape(16.dp)) {
-                                    Text(if(busy)"Подождите…" else if(pendingEmail!=null)"Подтвердить email" else if(registering)"Отправить код" else "Войти в Roomly",fontSize=15.sp)
+                                    },modifier=Modifier.fillMaxWidth().height(54.dp),shape=RoundedCornerShape(16.dp)) {
+                                    Text(if(busy)"Подождите…" else if(registering)"Создать аккаунт" else "Войти в Roomly",fontSize=15.sp)
                                 }
-                                Text(if(pendingEmail!=null)"Код действует 10 минут. После подтверждения аккаунт будет создан." else if(registering)"Мы отправим код подтверждения на вашу почту." else "Ваши комнаты и просмотр синхронизируются между устройствами.",color=Muted,fontSize=11.sp,lineHeight=16.sp)
+                                Text(if(registering)"Email нужен для аккаунта, подтверждать его не требуется. CAPTCHA защищает регистрацию от автоматических запросов." else "Ваши комнаты и просмотр синхронизируются между устройствами.",color=Muted,fontSize=11.sp,lineHeight=16.sp)
                             }
                         }
                         Spacer(Modifier.height(18.dp))
@@ -266,6 +267,52 @@ private fun RoomlyApp() {
         }
     }
 }
+private class TurnstileBridge(private val onToken:(String)->Unit) {
+    @JavascriptInterface
+    fun onToken(token:String) {
+        Handler(Looper.getMainLooper()).post { onToken(token) }
+    }
+}
+
+@Composable
+private fun TurnstileCaptcha(onToken:(String)->Unit,modifier:Modifier=Modifier) {
+    AndroidView(
+        modifier=modifier.height(170.dp),
+        factory={context->
+            WebView(context).apply {
+                settings.javaScriptEnabled=true
+                settings.domStorageEnabled=true
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                addJavascriptInterface(TurnstileBridge(onToken),"RoomlyCaptcha")
+                webViewClient=WebViewClient()
+                val html="""
+                    <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+                    <style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;color-scheme:dark}</style>
+                    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+                    </head><body><div id="roomly-turnstile"></div>
+                    <script>
+                    window.onload=function(){
+                      var timer=setInterval(function(){
+                        if(window.turnstile){
+                          clearInterval(timer);
+                          window.turnstile.render('#roomly-turnstile',{
+                            sitekey:'${BuildConfig.TURNSTILE_SITE_KEY}',
+                            theme:'dark',
+                            callback:function(token){RoomlyCaptcha.onToken(token);},
+                            'expired-callback':function(){RoomlyCaptcha.onToken('');},
+                            'error-callback':function(){RoomlyCaptcha.onToken('');}
+                          });
+                        }
+                      },100);
+                    };
+                    </script></body></html>
+                """.trimIndent()
+                loadDataWithBaseURL("https://film.tendercheck.pro/",html,"text/html","UTF-8",null)
+            }
+        }
+    )
+}
+
 @Composable
 private fun Field(label:String,value:String,secret:Boolean=false,onValue:(String)->Unit) {
     OutlinedTextField(value=value,onValueChange=onValue,label={Text(label)},singleLine=true,shape=RoundedCornerShape(15.dp),

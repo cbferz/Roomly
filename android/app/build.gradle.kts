@@ -20,6 +20,7 @@ android {
         versionCode = roomlyVersionCode
         versionName = "0.1.$roomlyVersionCode"
         buildConfigField("String", "API_BASE_URL", "\"https://film.tendercheck.pro:8086\"")
+        buildConfigField("String", "TURNSTILE_SITE_KEY", "\"0x4AAAAAAGs-4YdvnWboVNWd\"")
     }
 
     signingConfigs {
