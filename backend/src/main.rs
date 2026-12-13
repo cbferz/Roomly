@@ -19,7 +19,6 @@ use tokio::sync::{broadcast, RwLock};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing::{info, warn};
 use uuid::Uuid;
-use reqwest::Client;
 
 #[derive(Clone)]
 struct AppState {
@@ -27,9 +26,6 @@ struct AppState {
     redis: redis::Client,
     jwt_secret: Arc<String>,
     rooms: Arc<RwLock<HashMap<Uuid, RoomRuntime>>>,
-    turnstile_secret: Option<Arc<String>>,
-    turnstile_verify_url: String,
-    http: Client,
 }
 #[derive(Clone)]
 struct RoomRuntime {
@@ -71,7 +67,6 @@ struct RegisterRequest {
     username: String,
     password: String,
     display_name: Option<String>,
-    captcha_token: String,
 }
 #[derive(Deserialize)]
 struct LoginRequest {
@@ -131,16 +126,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let db = PgPoolOptions::new().max_connections(20).connect(&database_url).await?;
     let redis = redis::Client::open(redis_url)?;
-    let turnstile_secret = env::var("TURNSTILE_SECRET_KEY").ok()
-        .filter(|value| !value.trim().is_empty()).map(Arc::new);
-    if turnstile_secret.is_none() { warn!("TURNSTILE_SECRET_KEY is not configured; registration is disabled"); }
-    let turnstile_verify_url = env::var("TURNSTILE_VERIFY_URL")
-        .unwrap_or_else(|_| "https://challenges.cloudflare.com/turnstile/v0/siteverify".into());
-    let http = Client::builder().timeout(std::time::Duration::from_secs(8)).build()?;    sqlx::migrate::Migrator::new(std::path::Path::new("./migrations")).await?.run(&db).await?;
+    sqlx::migrate::Migrator::new(std::path::Path::new("./migrations")).await?.run(&db).await?;
 
     let state = AppState {
         db, redis, jwt_secret: Arc::new(jwt_secret),
-        rooms: Arc::new(RwLock::new(HashMap::new())), turnstile_secret, turnstile_verify_url, http,
+        rooms: Arc::new(RwLock::new(HashMap::new())),
     };
     let app = Router::new()
         .route("/api/v1/health", get(health))
@@ -198,18 +188,6 @@ fn valid_identity(email: &str, username: &str, password: &str) -> bool {
         && username.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
         && password.len() >= 10 && password.len() <= 128
 }
-#[derive(Deserialize)]
-struct TurnstileResponse { success: bool }
-
-async fn verify_turnstile(state: &AppState, token: &str) -> Result<(), StatusCode> {
-    let secret = state.turnstile_secret.as_deref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    if token.trim().is_empty() { return Err(StatusCode::BAD_REQUEST); }
-    let response = state.http.post(&state.turnstile_verify_url)
-        .form(&[("secret", secret.as_str()), ("response", token)])
-        .send().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let result = response.json::<TurnstileResponse>().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
-    if result.success { Ok(()) } else { Err(StatusCode::FORBIDDEN) }
-}
 async fn register(State(state): State<AppState>, Json(body): Json<RegisterRequest>)
     -> Result<(StatusCode, Json<AuthResponse>), StatusCode> {
     let email = body.email.trim().to_ascii_lowercase();
@@ -217,7 +195,6 @@ async fn register(State(state): State<AppState>, Json(body): Json<RegisterReques
     if !valid_identity(&email, &username, &body.password) { return Err(StatusCode::BAD_REQUEST); }
     let display_name = body.display_name.unwrap_or_else(|| username.clone()).trim().to_string();
     if display_name.is_empty() || display_name.len() > 64 { return Err(StatusCode::BAD_REQUEST); }
-    verify_turnstile(&state, &body.captcha_token).await?;
     let salt = SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
     let password_hash = Argon2::default().hash_password(body.password.as_bytes(), &salt)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.to_string();
